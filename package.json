@@ -1,20 +1,18 @@
 {
-  "name": "stiker",
+  "name": "whatsapp-sticker-bot",
   "version": "1.0.0",
-  "description": "",
+  "description": "Bot de WhatsApp que convierte imágenes recibidas en stickers WebP.",
   "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "keywords": ["whatsapp", "stickers", "baileys", "sharp"],
+  "author": "Fernando Martínez",
+  "license": "MIT",
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.21",
-    "fs": "^0.0.1-security",
     "qrcode-terminal": "^0.12.0",
     "sharp": "^0.34.5"
   }
 }
-
