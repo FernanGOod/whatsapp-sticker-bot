@@ -1,0 +1,5 @@
+node_modules/
+auth_info/
+sticker_*.webp
+.env
+npm-debug.log*
