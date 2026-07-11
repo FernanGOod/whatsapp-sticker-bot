@@ -5,93 +5,88 @@ import makeWASocket, {
   downloadMediaMessage,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
-import fs from "fs";
+import { readFile, unlink } from "node:fs/promises";
 import sharp from "sharp";
 
-async function connectBot() {
-  // 📁 Guarda la sesión del bot (para no escanear siempre)
-  const { state, saveCreds } = await useMultiFileAuthState("./auth_info");
+const AUTH_DIRECTORY = "./auth_info";
+const STICKER_SIZE = 512;
 
-  // 🔄 Obtiene la versión más reciente de WhatsApp Web
+async function createSticker(imageBuffer, outputPath) {
+  await sharp(imageBuffer)
+    .resize(STICKER_SIZE, STICKER_SIZE, { fit: "contain" })
+    .webp({ lossless: true })
+    .toFile(outputPath);
+}
+
+async function connectBot() {
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIRECTORY);
   const { version } = await fetchLatestBaileysVersion();
 
-  // 🤖 Crea la conexión del bot
   const sock = makeWASocket({
     version,
     auth: state,
     printQRInTerminal: false,
   });
 
-  // 📱 Muestra el QR en consola
-  sock.ev.on("connection.update", (update) => {
-    const { connection, qr, lastDisconnect } = update;
-
+  sock.ev.on("connection.update", ({ connection, qr, lastDisconnect }) => {
     if (qr) {
-      console.log(
-        "📲 Escanea este código QR con tu WhatsApp para conectar el bot:"
-      );
+      console.log("Escanea este código QR desde Dispositivos vinculados:");
       qrcode.generate(qr, { small: true });
+    }
+
+    if (connection === "open") {
+      console.log("Bot conectado correctamente.");
+      return;
     }
 
     if (connection === "close") {
       const reason = lastDisconnect?.error?.output?.statusCode;
-      if (reason !== DisconnectReason.loggedOut) {
-        console.log("⚠️ Conexión cerrada, reconectando...");
-        connectBot();
-      } else {
-        console.log(
-          "❌ Sesión cerrada. Borra la carpeta 'auth_info' y vuelve a escanear el QR."
-        );
+
+      if (reason === DisconnectReason.loggedOut) {
+        console.log("La sesión fue cerrada. Borra auth_info y vuelve a vincularla.");
+        return;
       }
-    } else if (connection === "open") {
-      console.log("✅ Bot conectado correctamente a WhatsApp!");
+
+      console.log("Conexión cerrada. Intentando reconectar...");
+      void connectBot();
     }
   });
 
-  // 💾 Guarda las credenciales
   sock.ev.on("creds.update", saveCreds);
 
-  // 🧩 Convierte imágenes en stickers
-  sock.ev.on("messages.upsert", async (m) => {
-    const msg = m.messages[0];
-    if (!msg.message || msg.key.fromMe) return;
+  sock.ev.on("messages.upsert", async ({ messages }) => {
+    const message = messages[0];
 
-    const sender = msg.key.remoteJid;
+    if (!message?.message || message.key.fromMe) return;
+    if (!message.message.imageMessage) return;
 
-    // Si el mensaje contiene una imagen
-    if (msg.message.imageMessage) {
-      console.log("📸 Imagen recibida. Creando sticker...");
+    const recipient = message.key.remoteJid;
+    if (!recipient) return;
 
-      try {
-        // 🔽 Descarga la imagen (nuevo método Baileys)
-        const buffer = await downloadMediaMessage(
-          msg,
-          "buffer",
-          {},
-          { logger: sock.logger }
-        );
+    const stickerPath = `./sticker_${Date.now()}.webp`;
 
-        const stickerPath = `./sticker_${Date.now()}.webp`;
+    try {
+      const imageBuffer = await downloadMediaMessage(
+        message,
+        "buffer",
+        {},
+        { logger: sock.logger }
+      );
 
-        // 🧠 Convierte la imagen a formato sticker (webp)
-        await sharp(buffer)
-          .resize(512, 512)
-          .webp({ lossless: true })
-          .toFile(stickerPath);
+      await createSticker(imageBuffer, stickerPath);
+      const sticker = await readFile(stickerPath);
+      await sock.sendMessage(recipient, { sticker });
 
-        // 📤 Envía el sticker al usuario
-        await sock.sendMessage(sender, {
-          sticker: fs.readFileSync(stickerPath),
-        });
-        console.log("✅ Sticker enviado correctamente!");
-
-        // 🧹 Limpia el archivo temporal
-        fs.unlinkSync(stickerPath);
-      } catch (err) {
-        console.error("❌ Error al procesar la imagen:", err);
-      }
+      console.log("Sticker enviado correctamente.");
+    } catch (error) {
+      console.error("No se pudo procesar la imagen:", error);
+    } finally {
+      await unlink(stickerPath).catch(() => {});
     }
   });
 }
 
-connectBot();
+connectBot().catch((error) => {
+  console.error("No se pudo iniciar el bot:", error);
+  process.exitCode = 1;
+});
